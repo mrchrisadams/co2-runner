@@ -44,11 +44,18 @@ const TSX = fileURLToPath(
 
 const SERVER_PORT = 8810;
 const BASE = `http://127.0.0.1:${SERVER_PORT}`;
+// Pin the session token so the token-protected POST /codegen endpoint
+// can be called (see the drive-by request protection in main.ts).
+const TOKEN_HEADERS = {
+  "content-type": "application/json",
+  "x-co2-runner-token": "codegen-test-token",
+};
 
 async function withServer(run: () => Promise<void>): Promise<void> {
   const env: Record<string, string> = {
     ...(process.env as Record<string, string>),
     CO2_RUNNER_DB: `/tmp/co2-codegen-${Date.now()}.db`,
+    CO2_RUNNER_API_TOKEN: "codegen-test-token",
     PORT: String(SERVER_PORT),
   };
   const child = spawn(TSX, ["main.ts", "serve"], {
@@ -114,7 +121,7 @@ test("POST /codegen without a startUrl returns 400", () =>
   withServer(async () => {
     const res = await fetch(`${BASE}/codegen`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: TOKEN_HEADERS,
       body: JSON.stringify({}),
     });
     assert.deepEqual(res.status, 400);
@@ -126,7 +133,7 @@ test("POST /codegen with invalid JSON returns 400", () =>
   withServer(async () => {
     const res = await fetch(`${BASE}/codegen`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: TOKEN_HEADERS,
       body: "not json",
     });
     assert.deepEqual(res.status, 400);
@@ -138,7 +145,7 @@ test("POST /codegen with startUrl returns 200 or 409 (graphical+Firefox gate)", 
   withServer(async () => {
     const res = await fetch(`${BASE}/codegen`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: TOKEN_HEADERS,
       body: JSON.stringify({ startUrl: "https://example.com" }),
     });
     assert(

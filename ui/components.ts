@@ -27,7 +27,14 @@ function dashboardJs(): string {
   return dashboardJsCache;
 }
 
-export function renderDashboard(): string {
+export function renderDashboard(apiToken = ""): string {
+  // The session token is embedded so the dashboard JS can send it as a
+  // custom header on every mutating request (see apiFetch in dashboard.js
+  // and the drive-by request protection in main.ts). `<` is escaped so a
+  // token can never break out of the inline <script> block.
+  const tokenScript = `window.__CO2_RUNNER_TOKEN__ = ${
+    JSON.stringify(apiToken).replace(/</g, "\\u003c")
+  };`;
   return /* html */ `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -341,6 +348,7 @@ export function renderDashboard(): string {
   </footer>
 
   <script>
+${tokenScript}
 ${dashboardJs()}
   </script>
 </body>

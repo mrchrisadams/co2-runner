@@ -1,5 +1,6 @@
 // main.ts — CLI subcommand router + HTTP server.
 
+import { randomUUID } from "node:crypto";
 import { isAbsolute, relative, resolve } from "node:path";
 import { serve } from "@hono/node-server";
 import { mkdir, realPath, remove, writeTextFile } from "./util/fsx.ts";
@@ -64,6 +65,8 @@ USAGE:
 ENV:
   PORT                  HTTP port for serve mode (default 8000)
   CO2_RUNNER_DB         SQLite history DB path (default ~/.co2-runner/history.db)
+  CO2_RUNNER_API_TOKEN  Fixed API token for the HTTP endpoints (default: a
+                        random per-session token embedded in the dashboard page)
   CO2_RUNNER_DESKTOP_ADDRESS
                         Set by the desktop shell; when present, run skips CLI
                         parsing, starts the HTTP server, and suppresses stdout
@@ -336,11 +339,47 @@ const port = parseInt(process.env.PORT ?? "8000", 10);
 // Bind to loopback only: the /run endpoint can read journey files from disk,
 // so we don't want to expose it to other hosts on the network.
 const hostname = "127.0.0.1";
+
+// ── Drive-by request protection ───────────────────────────────────────────
+//
+// The HTTP API has no user accounts, so without these checks any website the
+// user visits could POST to the loopback endpoints with a "simple request"
+// (no CORS preflight needed) — e.g. execute an uploaded .js journey on this
+// machine via /run. Two mitigations:
+//
+// 1. Every POST endpoint requires the `x-co2-runner-token` header. A custom
+//    header forces a CORS preflight on cross-origin callers, which this
+//    server never answers, so drive-by pages cannot invoke the API. The
+//    token is embedded in the dashboard HTML (same-origin only; responses
+//    are already unreadable cross-origin via CORS) and defaults to a random
+//    per-session UUID. CO2_RUNNER_API_TOKEN pins it for tests and scripts.
+// 2. The Host header must name this server, which stops DNS-rebinding
+//    attacks that would otherwise make responses readable cross-origin.
+const API_TOKEN = process.env.CO2_RUNNER_API_TOKEN || randomUUID();
+
+function hasAllowedHost(req: Request): boolean {
+  const host = req.headers.get("host") ?? "";
+  return host === `127.0.0.1:${port}` || host === `localhost:${port}` ||
+    host === `[::1]:${port}`;
+}
+
+function isAuthorized(req: Request): boolean {
+  return req.headers.get("x-co2-runner-token") === API_TOKEN;
+}
+
 const handler = async (req: Request): Promise<Response> => {
   const url = new URL(req.url);
 
+  if (!hasAllowedHost(req)) {
+    return jsonError("unexpected Host header", 403);
+  }
+
+  if (req.method === "POST" && !isAuthorized(req)) {
+    return jsonError("missing or invalid session token", 403);
+  }
+
   if (url.pathname === "/" && req.method === "GET") {
-    return new Response(renderDashboard(), {
+    return new Response(renderDashboard(API_TOKEN), {
       headers: { "content-type": "text/html; charset=utf-8" },
     });
   }

@@ -13,11 +13,17 @@ const TSX = fileURLToPath(
 
 const SERVER_PORT = 8805;
 const BASE = `http://127.0.0.1:${SERVER_PORT}`;
+// Pin the session token so the token-protected POST endpoints can be
+// called (see the drive-by request protection in main.ts).
+const TOKEN = "install-test-token";
+const TOKEN_HEADERS = { "x-co2-runner-token": TOKEN };
+const JSON_HEADERS = { "content-type": "application/json", ...TOKEN_HEADERS };
 
 async function withServer(run: () => Promise<void>): Promise<void> {
   const env: Record<string, string> = {
     ...(process.env as Record<string, string>),
     CO2_RUNNER_DB: `/tmp/co2-runner-install-${Date.now()}.db`,
+    CO2_RUNNER_API_TOKEN: TOKEN,
     PORT: String(SERVER_PORT),
   };
   const child = spawn(TSX, ["main.ts", "serve"], {
@@ -82,7 +88,10 @@ test("POST /install acknowledges and returns { started: true }", () =>
     const sseRes = await fetch(`${BASE}/events`, { signal: ctrl.signal });
     const reader = sseRes.body!.getReader();
 
-    const res = await fetch(`${BASE}/install`, { method: "POST" });
+    const res = await fetch(`${BASE}/install`, {
+      method: "POST",
+      headers: TOKEN_HEADERS,
+    });
     assert.deepEqual(res.status, 200);
     assert.deepEqual(await res.json(), { started: true });
 
@@ -116,7 +125,10 @@ test("POST /install acknowledges and returns { started: true }", () =>
 
 test("POST /install without a body still starts the install", () =>
   withServer(async () => {
-    const res = await fetch(`${BASE}/install`, { method: "POST" });
+    const res = await fetch(`${BASE}/install`, {
+      method: "POST",
+      headers: TOKEN_HEADERS,
+    });
     assert.deepEqual(res.status, 200);
     const json = await res.json();
     assert.deepEqual(json.started, true);
@@ -142,7 +154,7 @@ test("POST /run with journeyContents refuses when Firefox is missing (409)", () 
     ).toString();
     const res = await fetch(`${BASE}/run`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: JSON_HEADERS,
       body: JSON.stringify({
         journeyContents: yaml,
         journeyName: "example.yaml",
@@ -157,7 +169,7 @@ test("POST /run with neither journey nor journeyContents returns 400", () =>
   withServer(async () => {
     const res = await fetch(`${BASE}/run`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: JSON_HEADERS,
       body: JSON.stringify({}),
     });
     assert.deepEqual(res.status, 400);
@@ -227,7 +239,7 @@ test("POST /run with journeyContents accepts an uploaded YAML", () =>
     const yaml = await readTextFile("./journeys/example.yaml");
     const res = await fetch(`${BASE}/run`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: JSON_HEADERS,
       body: JSON.stringify({ journeyContents: yaml }),
     });
     assert(
@@ -246,7 +258,7 @@ test("POST /run with journeyContents accepts an uploaded .spec.js", () =>
     const js = await readTextFile("./journeys/example.spec.js");
     const res = await fetch(`${BASE}/run`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: JSON_HEADERS,
       body: JSON.stringify({
         journeyContents: js,
         journeyName: "example.spec.js",

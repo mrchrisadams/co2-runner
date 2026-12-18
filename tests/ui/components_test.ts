@@ -20,14 +20,22 @@ test("renderDashboard inlines the dashboard JavaScript", () => {
   // document in packaged builds.
   const html = renderDashboard();
   assert.ok(html.includes('EventSource("/events")'));
-  assert.ok(html.includes('fetch("/run"'));
+  // Mutating requests go through apiFetch (which attaches the session
+  // token header); GETs stay plain fetch.
+  assert.ok(html.includes('apiFetch("/run"'));
   assert.ok(html.includes('fetch("/firefox-status"'));
-  assert.ok(html.includes('fetch("/install"'));
+  assert.ok(html.includes('apiFetch("/install"'));
   assert.ok(html.includes('fetch("/history'));
   assert.ok(html.includes('id="journey-input"'));
   assert.ok(html.includes('id="run-btn"'));
   // The JS body is inline (no external script src):
   assert.ok(html.includes("<script>\n"));
+});
+
+test("renderDashboard embeds the session API token", () => {
+  const html = renderDashboard("test-token-123");
+  assert.ok(html.includes('window.__CO2_RUNNER_TOKEN__ = "test-token-123"'));
+  assert.ok(html.includes('"x-co2-runner-token"'));
 });
 
 test("renderDashboard renders both mWh and Joules metric slots", () => {
@@ -45,8 +53,8 @@ test("renderDashboard wires up the GMT cluster submission flow", () => {
   assert.ok(html.includes('id="gmt-btn"'));
   assert.ok(html.includes('id="gmt-modal"'));
   assert.ok(html.includes('id="gmt-results"'));
-  assert.ok(html.includes('fetch("/gmt-preview"'));
-  assert.ok(html.includes('fetch("/gmt-submit"'));
+  assert.ok(html.includes('apiFetch("/gmt-preview"'));
+  assert.ok(html.includes('apiFetch("/gmt-submit"'));
   assert.ok(html.includes('fetch("/gmt-submissions'));
 });
 
