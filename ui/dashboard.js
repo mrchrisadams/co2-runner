@@ -5,6 +5,19 @@
 
 const evtSource = new EventSource("/events");
 
+// Session token embedded by the server into this page (see main.ts). Sent
+// as a custom header on every mutating request: custom headers force a CORS
+// preflight for cross-origin callers, which the server never answers, so
+// drive-by websites cannot invoke the API.
+const API_TOKEN = window.__CO2_RUNNER_TOKEN__ ?? "";
+
+function apiFetch(path, opts = {}) {
+  return fetch(path, {
+    ...opts,
+    headers: { ...(opts.headers ?? {}), "x-co2-runner-token": API_TOKEN },
+  });
+}
+
 let firefoxInstalled = false;
 let installInProgress = false;
 let codegenInProgress = false;
@@ -95,7 +108,7 @@ async function triggerInstall() {
   const btn = document.getElementById("install-btn");
   btn.disabled = true;
   try {
-    await fetch("/install", { method: "POST" });
+    await apiFetch("/install", { method: "POST" });
   } catch (err) {
     setStatus("⚠️ install request failed: " + err.message);
     btn.disabled = false;
@@ -144,7 +157,7 @@ async function startRun() {
   const filmReel = document.getElementById("filmreel-checkbox").checked;
   try {
     const contents = await selectedFile.text();
-    const res = await fetch("/run", {
+    const res = await apiFetch("/run", {
       method: "POST",
       body: JSON.stringify({
         journeyContents: contents,
@@ -277,7 +290,7 @@ async function loadHistory() {
 
 async function openHome() {
   try {
-    const res = await fetch("/open-home", { method: "POST" });
+    const res = await apiFetch("/open-home", { method: "POST" });
     const j = await res.json();
     if (res.ok) {
       setStatus(`📂 Opened ${j.opened} in Finder`);
@@ -409,7 +422,7 @@ async function startCodegen() {
   closeCodegenModal();
   setStatus("🔴 Launching Playwright codegen…");
   try {
-    const res = await fetch("/codegen", {
+    const res = await apiFetch("/codegen", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ startUrl: url }),
@@ -464,7 +477,7 @@ async function openGmtModal() {
   let preview;
   try {
     const contents = await selectedFile.text();
-    const res = await fetch("/gmt-preview", {
+    const res = await apiFetch("/gmt-preview", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -500,7 +513,7 @@ async function submitToGmt() {
   btn.disabled = true;
   try {
     const contents = await selectedFile.text();
-    const res = await fetch("/gmt-submit", {
+    const res = await apiFetch("/gmt-submit", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({

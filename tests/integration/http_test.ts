@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import { spawn } from "node:child_process";
+import { request } from "node:http";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
@@ -9,11 +10,18 @@ const TSX = fileURLToPath(
 
 const SERVER_PORT = 8799;
 const BASE = `http://localhost:${SERVER_PORT}`;
+// The server pins its session token via env so tests can call the
+// token-protected POST endpoints (see the drive-by request protection in
+// main.ts).
+const TOKEN = "http-test-token";
+const TOKEN_HEADERS = { "x-co2-runner-token": TOKEN };
+const JSON_HEADERS = { "content-type": "application/json", ...TOKEN_HEADERS };
 
 async function withServer(run: () => Promise<void>): Promise<void> {
   const env: Record<string, string> = {
     ...(process.env as Record<string, string>),
     CO2_RUNNER_DB: `/tmp/co2-runner-http-${Date.now()}.db`,
+    CO2_RUNNER_API_TOKEN: TOKEN,
     PORT: String(SERVER_PORT),
   };
   const child = spawn(TSX, ["main.ts", "serve"], {
@@ -82,9 +90,27 @@ test("GET /history?limit=1 honours limit", () =>
     assert.deepEqual(res.status, 200);
   }));
 
-test("POST /run without body returns 400", () =>
+test("POST /run without token returns 403", () =>
   withServer(async () => {
     const res = await fetch(`${BASE}/run`, { method: "POST" });
+    assert.deepEqual(res.status, 403);
+  }));
+
+test("POST /run with a wrong token returns 403", () =>
+  withServer(async () => {
+    const res = await fetch(`${BASE}/run`, {
+      method: "POST",
+      headers: { "x-co2-runner-token": "wrong-token" },
+    });
+    assert.deepEqual(res.status, 403);
+  }));
+
+test("POST /run without body returns 400", () =>
+  withServer(async () => {
+    const res = await fetch(`${BASE}/run`, {
+      method: "POST",
+      headers: TOKEN_HEADERS,
+    });
     assert.deepEqual(res.status, 400);
   }));
 
@@ -92,12 +118,35 @@ test("POST /run with journey accepts and reports started", () =>
   withServer(async () => {
     const res = await fetch(`${BASE}/run`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: JSON_HEADERS,
       body: JSON.stringify({ journey: "journeys/example.yaml" }),
     });
     const json = await res.json();
     assert.deepEqual(res.status, 200);
     assert.deepEqual(json, { started: true });
+  }));
+
+test("requests with a foreign Host header are rejected (DNS rebinding)", () =>
+  withServer(async () => {
+    // node:http allows setting Host explicitly (undici fetch may not), which
+    // is what a DNS-rebinding attacker page would produce.
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = request(
+        {
+          host: "127.0.0.1",
+          port: SERVER_PORT,
+          path: "/history",
+          headers: { host: "attacker.example.com" },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on("error", reject);
+      req.end();
+    });
+    assert.deepEqual(status, 403);
   }));
 
 test("GET /unknown returns 404", () =>
@@ -166,7 +215,7 @@ test("POST /gmt-preview returns the exact payload that would be sent", () =>
   withServer(async () => {
     const res = await fetch(`${BASE}/gmt-preview`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: JSON_HEADERS,
       body: JSON.stringify({
         journeyContents: SAMPLE_JOURNEY,
         journeyName: "sample.yaml",
@@ -186,7 +235,7 @@ test("POST /gmt-preview rejects a journey with no starting URL", () =>
   withServer(async () => {
     const res = await fetch(`${BASE}/gmt-preview`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: JSON_HEADERS,
       body: JSON.stringify({
         journeyContents: "name: no url\nsteps:\n  - action: wait\n    ms: 10\n",
       }),
@@ -199,7 +248,7 @@ test("POST /gmt-preview without journeyContents returns 400", () =>
   withServer(async () => {
     const res = await fetch(`${BASE}/gmt-preview`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: JSON_HEADERS,
       body: JSON.stringify({}),
     });
     assert.deepEqual(res.status, 400);
@@ -209,7 +258,7 @@ test("POST /gmt-submit refuses a codegen script before contacting the gateway", 
   withServer(async () => {
     const res = await fetch(`${BASE}/gmt-submit`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: JSON_HEADERS,
       body: JSON.stringify({
         journeyContents: "test('x', async () => {});",
         journeyName: "journey.spec.js",
